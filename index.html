@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sınav Kapağı Doldurma Aracı</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <header>
+    <h1>Sınav Kapağı Doldurma Aracı</h1>
+    <p class="sub">Not giriş Excel'i ve boş sınav kapağından, her öğrenci için doldurulmuş üst kapak üretir.</p>
+  </header>
+
+  <section class="card">
+    <h2><span class="num">1</span> Dosyaları seçin</h2>
+    <div class="grid2">
+      <label class="drop" id="dropExcel">
+        <input type="file" id="fExcel" accept=".xlsx,.xls,.csv">
+        <strong>Not giriş Excel'i</strong>
+        <span class="hint">Öğrenci Numarası, Ad, Soyad, Soru 1…n, Total</span>
+        <span class="fname" id="nExcel">Dosya seçilmedi</span>
+      </label>
+      <label class="drop" id="dropCover">
+        <input type="file" id="fCover" accept=".pdf,.docx">
+        <strong>Boş kapak (PDF veya Word)</strong>
+        <span class="hint">Yalnızca ilk sayfa (üst kapak) kullanılır</span>
+        <span class="fname" id="nCover">Dosya seçilmedi</span>
+      </label>
+    </div>
+    <div class="opts">
+      <label><input type="checkbox" id="optAbsent" checked> Sınava girmeyenlerin kapağını da üret</label>
+      <label>Girmeyenler için yazı: <input type="text" id="absentText" value="GİRMEDİ" size="10"></label>
+    </div>
+  </section>
+
+  <section class="card" id="secStatus" hidden>
+    <h2><span class="num">2</span> Kontrol</h2>
+    <div id="summary"></div>
+    <div id="warnings"></div>
+    <details id="gridBox">
+      <summary>Numara alanı (baloncuk ızgarası) ayarı</summary>
+      <p class="hint">Izgara otomatik bulunur. Önizlemede baloncuklar kaymışsa buradan düzeltip "Yeniden oluştur"a basın. Birim: <span id="gUnit">pt</span>.</p>
+      <div class="gfields">
+        <label>İlk sütun merkezi (x) <input type="number" step="0.1" id="gX0"></label>
+        <label>İlk satır merkezi (y) <input type="number" step="0.1" id="gY0"></label>
+        <label>Sütun aralığı <input type="number" step="0.01" id="gDX"></label>
+        <label>Satır aralığı <input type="number" step="0.01" id="gDY"></label>
+        <label>Baloncuk yarıçapı <input type="number" step="0.1" id="gR"></label>
+        <label>Sütun sayısı <input type="number" step="1" min="1" max="20" id="gN"></label>
+      </div>
+    </details>
+    <div class="actions">
+      <button id="btnBuild" disabled>Kapakları oluştur</button>
+      <a id="dl" class="btn" hidden>İndir</a>
+    </div>
+  </section>
+
+  <section class="card" id="secPreview" hidden>
+    <h2><span class="num">3</span> Önizleme</h2>
+    <div class="nav">
+      <button id="prev">‹ Önceki</button>
+      <span id="pageInfo"></span>
+      <button id="next">Sonraki ›</button>
+    </div>
+    <div id="previewWrap"><canvas id="preview"></canvas></div>
+    <p class="hint" id="previewNote"></p>
+  </section>
+
+  <footer>Dosyalar bilgisayarınızdan dışarı gönderilmez; bütün işlem tarayıcıda yapılır.</footer>
+</main>
+
+<script src="lib/pdf.min.js"></script>
+<script src="lib/pdf-lib.min.js"></script>
+<script src="lib/fontkit.umd.min.js"></script>
+<script src="lib/xlsx.full.min.js"></script>
+<script src="lib/jszip.min.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
