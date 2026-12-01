@@ -22,8 +22,22 @@ const st = {
 };
 
 const $ = id => document.getElementById(id);
-const norm = s => String(s ?? '').toLocaleLowerCase('tr').replace(/\s+/g, ' ').trim();
+// karşılaştırmada ı/i ayrımı yapılmaz (İngilizce "ID" gibi yazımlar için)
+const norm = s => String(s ?? '').toLocaleLowerCase('tr').replace(/ı/g, 'i').replace(/\s+/g, ' ').trim();
 const blank = v => v === null || v === undefined || String(v).trim() === '';
+
+// kapak etiketleri (Türkçe / İngilizce)
+const RX = {
+  name: /ad\s*-?\s*soyad|name\s*-|name\s*surname|student.?s name/,
+  surname: /^soyad|^surname/,
+  course: /ders kodu|course id|course code/,
+  max: /soru\s*puan|question\s*(score|point)/,
+  score: /alinan\s*puan|received\s*(score|point)|points?\s*received/,
+  omr: /numaran|kodlay|student number|encode/,
+  sign: /imza|sign/,
+  en: /name|surname|course|question|received|encode|student/,
+};
+const ABSENT = { tr: 'GİRMEDİ', en: 'ABSENT' };
 
 // ---------- Excel ----------
 
@@ -42,7 +56,7 @@ function parseExcel(buf) {
       });
       if (!qs.length) continue;
       qs.sort((p, q) => p.n - q.n);
-      const iAd = hdr.findIndex(x => x === 'ad' || x === 'adı' || x === 'isim');
+      const iAd = hdr.findIndex(x => x === 'ad' || x === 'adi' || x === 'isim');
       const iSoyad = hdr.findIndex(x => x.startsWith('soyad'));
       const iAdSoyad = hdr.findIndex(x => /ad.*soyad/.test(x));
       const iTot = hdr.findIndex(x => /^(total|toplam)/.test(x));
@@ -99,6 +113,7 @@ function detectGrid(img, rect) {
 
   // uzun çizgileri temizle
   const kill = new Uint8Array(w * h);
+  const hLines = new Set();
   const pad = Math.max(1, Math.round(Math.min(bw, bh) / 250));
   const Lv = bh * 0.3, Lh = bw * 0.3;
   for (let x = bx0; x <= bx1; x++) {
@@ -120,6 +135,7 @@ function detectGrid(img, rect) {
       const on = x <= bx1 && m[y * w + x];
       if (on && s < 0) s = x;
       if (!on && s >= 0) {
+        if (x - s > Lh) hLines.add(y);
         if (x - s > Lh) for (let xx = s; xx < x; xx++) for (let d = -pad; d <= pad; d++) {
           const yy = y + d; if (yy >= 0 && yy < h) kill[yy * w + xx] = 1;
         }
@@ -171,7 +187,21 @@ function detectGrid(img, rect) {
   };
   const fc = fit(cx), fr = fit(cy);
   const diam = cr.reduce((s, r) => s + r[1] - r[0] + 1, 0) / cr.length;
-  return { x0: fc.a, y0: fr.a, dx: fc.d, dy: fr.d, r: diam / 2, n: cx.length };
+  // numaranın elle yazıldığı kutu satırı: ızgaranın üstü ile ilk baloncuk satırının üstündeki çizgi arası
+  const rowTop = rr[0][0];
+  const above = [...hLines].filter(y => y < rowTop - 1);
+  const boxBot = above.length ? Math.max(...above) - pad : rowTop - 2;
+  // kutunun üstü: çizginin üstünden yukarı, koyu çerçeveye ya da bölgenin başına kadar
+  const dark = (X, Y) => { const k = (Y * W + X) * 4; return data[k] < 100 && data[k + 1] < 100 && data[k + 2] < 100; };
+  const tops = cx.map(X => {
+    const xa = Math.round(X);
+    let y = boxBot;
+    while (y > 0 && boxBot - y < (rr[1][0] - rr[0][0]) * 1.6 && !dark(xa, y0 + y - 1)) y--;
+    return y;
+  }).sort((a, b) => a - b);
+  const boxTop = tops[Math.floor(tops.length / 2)];
+  const boxH = Math.max(0, boxBot - boxTop);
+  return { x0: fc.a, y0: fr.a, dx: fc.d, dy: fr.d, r: diam / 2, n: cx.length, by: fr.a - (y0 + (boxTop + boxBot) / 2), bh: boxH };
 }
 
 // ---------- PDF kapak ----------
@@ -187,20 +217,24 @@ async function analyzePdf(bytes) {
   const find = re => items.find(it => re.test(it.n));
   const sameLine = (a, b) => Math.abs(a.y - b.y) < 3;
 
-  const lblName = find(/ad\s*-?\s*soyad/);
-  const lblScore = find(/alınan\s*puan/);
-  const lblMax = find(/soru\s*puan/);
+  const lblName = find(RX.name);
+  const lblScore = find(RX.score);
+  const lblMax = find(RX.max);
   if (!lblName || !lblScore || !lblMax) {
-    throw new Error('Kapakta "Öğrenci Ad-Soyad", "Soru Puanı" ve "Alınan Puan" yazıları bulunamadı. PDF taranmış (resim) olabilir; Word\'den "PDF olarak kaydet" ile alınmış bir kapak yükleyin.');
+    throw new Error('Kapakta ad-soyad, soru puanı ve alınan puan etiketleri bulunamadı (Öğrenci Ad-Soyad / Student\'s Name-Surname, Soru Puanı / Question Score, Alınan Puan / Received Score). PDF taranmış (resim) olabilir; Word\'den "PDF olarak kaydet" ile alınmış bir kapak yükleyin.');
   }
+  const lang = RX.en.test(lblName.n + ' ' + lblScore.n) ? 'en' : 'tr';
+  // etiket iki satıra bölünmüşse ismi iki satırın ortasına yaz
+  const lblSur = items.find(it => it !== lblName && RX.surname.test(it.n) && Math.abs(it.x - lblName.x) < 6 && lblName.y - it.y > 0 && lblName.y - it.y < 20);
+  const nameY = lblSur ? (lblName.y + lblSur.y) / 2 : lblName.y;
 
-  const lblCourse = find(/ders kodu/);
+  const lblCourse = find(RX.course);
   let nameX = lblName.x + lblName.w + 15;
   if (lblCourse) {
     const v = items.filter(it => sameLine(it, lblCourse) && it.x > lblCourse.x + lblCourse.w + 2).sort((a, b) => a.x - b.x)[0];
     if (v) nameX = v.x;
   }
-  const lblOmr = items.filter(it => /numaran|kodlay/.test(it.n));
+  const lblOmr = items.filter(it => RX.omr.test(it.n));
   const omrLeft = lblOmr.length ? Math.min(...lblOmr.map(i => i.x)) : vp1.width * 0.5;
   const nameMaxW = Math.max(60, omrLeft - nameX - 12);
 
@@ -238,7 +272,7 @@ async function analyzePdf(bytes) {
     return null;
   };
 
-  const nameRight = scanBorder(nameX + 2, lblName.y + 3, 1, 300);
+  const nameRight = scanBorder(nameX + 2, nameY + 3, 1, 300);
   const nameMaxW2 = nameRight ? nameRight - nameX - 4 : nameMaxW;
 
   for (const c of cells) {
@@ -247,7 +281,7 @@ async function analyzePdf(bytes) {
     if (l !== null && r !== null) { c.cx = (l + r) / 2; c.w = r - l; }
   }
 
-  const lblSign = items.find(it => /imza/.test(it.n));
+  const lblSign = items.find(it => RX.sign.test(it.n) && it.x < omrLeft && it.y < lblName.y);
   const topY = lblOmr.length ? Math.min(...lblOmr.map(i => i.y)) - 1 : vp1.height;
   const botY = lblSign ? lblSign.y + lblSign.h + 1 : lblScore.y + 20;
   const [ax, ay] = vp.convertToViewportPoint(omrLeft - 40, topY);
@@ -258,13 +292,14 @@ async function analyzePdf(bytes) {
   let grid = null;
   if (g) {
     const [px0, py0] = vp.convertToPdfPoint(g.x0, g.y0);
-    grid = { x0: px0, y0: py0, dx: g.dx / scale, dy: g.dy / scale, r: g.r / scale, n: g.n };
+    grid = { x0: px0, y0: py0, dx: g.dx / scale, dy: g.dy / scale, r: g.r / scale, n: g.n, by: g.by / scale, bh: g.bh / scale };
   }
   await doc.destroy();
 
   return {
+    lang,
     width: vp1.width, height: vp1.height,
-    name: { x: nameX, y: lblName.y, maxW: Math.min(nameMaxW, nameMaxW2) },
+    name: { x: nameX, y: nameY, maxW: Math.min(nameMaxW, nameMaxW2) },
     scoreY: lblScore.y,
     cells, colW,
     maxPts: cells.map(c => c.v),
@@ -338,18 +373,28 @@ async function buildPdf(students) {
     // öğrenci numarası
     if (G) {
       const no = s.no.padStart(G.n, '0');
-      const dsz = Math.abs(G.dy) * 0.6;
+      const B = boxOf(G);
       for (let i = 0; i < Math.min(no.length, G.n); i++) {
         const x = G.x0 + G.dx * i;
         const dg = +no[i];
-        const w = fBold.widthOfTextAtSize(no[i], dsz);
-        const boxY = G.y0 + Math.abs(G.dy) * 1.04;
-        p.drawText(no[i], { x: x - w / 2, y: boxY - dsz * 0.35, size: dsz, font: fBold, color: black });
+        if (B.size > 0) {
+          const w = fBold.widthOfTextAtSize(no[i], B.size);
+          p.drawText(no[i], { x: x - w / 2, y: G.y0 + B.off - B.size * 0.35, size: B.size, font: fBold, color: black });
+        }
         p.drawCircle({ x, y: G.y0 - Math.abs(G.dy) * dg, size: G.r * 0.85, color: ink });
       }
     }
   }
   return out.save();
+}
+
+// yazma kutusunun konumu ve rakam boyutu; kutu çok dar kırpılmışsa rakam yazılmaz
+function boxOf(G) {
+  const dy = Math.abs(G.dy);
+  const off = isFinite(G.by) ? G.by : dy * 1.04;
+  const bh = isFinite(G.bh) ? G.bh : dy;
+  const size = bh < dy * 0.35 ? 0 : Math.min(dy * 0.62, bh * 0.8);
+  return { off, size };
 }
 
 const fmt = v => (Number.isInteger(v) ? String(v) : String(Math.round(v * 100) / 100).replace('.', ','));
@@ -429,20 +474,31 @@ async function analyzeDocx(bytes) {
   const page1Sect = breakP ? wEls(breakP, 'sectPr')[0] || null : null;
 
   const tcs = page1.flatMap(n => (n.localName === 'tbl' ? wEls(n, 'tc') : []));
-  const lblName = tcs.find(tc => /ad\s*-?\s*soyad/.test(norm(wText(tc))));
-  const lblCourse = tcs.find(tc => /ders kodu/.test(norm(wText(tc))));
+  let lblName = tcs.find(tc => RX.name.test(norm(wText(tc))));
+  const lblCourse = tcs.find(tc => RX.course.test(norm(wText(tc))));
   const trs = page1.flatMap(n => (n.localName === 'tbl' ? wEls(n, 'tr') : []));
   const firstCellText = tr => norm(wText(kids(tr).find(n => n.localName === 'tc') || tr));
-  const trScore = trs.find(tr => /alınan\s*puan/.test(firstCellText(tr)));
-  const trMax = trs.find(tr => /soru\s*puan/.test(firstCellText(tr)));
-  if (!lblName || !trScore || !trMax) throw new Error('Kapakta "Öğrenci Ad-Soyad", "Soru Puanı" ve "Alınan Puan" hücreleri bulunamadı.');
+  let trScore = trs.find(tr => RX.score.test(firstCellText(tr)));
+  let trMax = trs.find(tr => RX.max.test(firstCellText(tr)));
+  const lang = RX.en.test(norm(wText(lblName || doc.documentElement)).slice(0, 200)) ? 'en' : 'tr';
+  // etiket tanınmazsa şablondaki konuma göre: ilk tablonun ilk satırı ad-soyad, son tablonun son iki satırı puanlar
+  const tbls = page1.filter(n => n.localName === 'tbl');
+  if (!lblName && tbls.length) {
+    const tr0 = kids(tbls[0]).find(n => n.localName === 'tr');
+    lblName = tr0 && kids(tr0).find(n => n.localName === 'tc');
+  }
+  if ((!trScore || !trMax) && tbls.length) {
+    const rows = kids(tbls[tbls.length - 1]).filter(n => n.localName === 'tr');
+    if (rows.length >= 2) { trMax = trMax || rows[rows.length - 2]; trScore = trScore || rows[rows.length - 1]; }
+  }
+  if (!lblName || !trScore || !trMax) throw new Error('Kapakta ad-soyad, soru puanı ve alınan puan hücreleri bulunamadı.');
   const nameTc = nextTc(lblName);
   const scoreTcs = kids(trScore).filter(n => n.localName === 'tc').slice(1);
   const maxTcs = kids(trMax).filter(n => n.localName === 'tc').slice(1);
   const maxPts = maxTcs.map(tc => Number(wText(tc).trim().replace(',', '.')));
 
   // numara ızgarası resmi
-  const omrTc = tcs.find(tc => /numaran|kodlay/.test(norm(wText(tc))));
+  const omrTc = tcs.find(tc => RX.omr.test(norm(wText(tc))));
   let blips = omrTc ? [...omrTc.getElementsByTagNameNS(A_NS, 'blip')] : [];
   if (!blips.length) blips = page1.flatMap(n => [...n.getElementsByTagNameNS(A_NS, 'blip')]);
   if (!blips.length) throw new Error('Kapakta öğrenci numarası ızgarası (resim) bulunamadı.');
@@ -464,7 +520,7 @@ async function analyzeDocx(bytes) {
   const g = detectGrid(ctx.getImageData(0, 0, cv.width, cv.height), { x0: 0, y0: 0, x1: cv.width, y1: cv.height });
 
   return {
-    zip, doc, body, bodySect, page1, breakP, page1Sect, rels, rid,
+    lang, zip, doc, body, bodySect, page1, breakP, page1Sect, rels, rid,
     nameTc, nameRPr: firstRPr(lblCourse && nextTc(lblCourse)),
     scoreTcs, maxTcs, maxPts, imgCanvas: cv,
     grid: g,
@@ -480,13 +536,13 @@ async function omrImage(L, no) {
   ctx.drawImage(src, 0, 0);
   if (G) {
     const n = no.padStart(G.n, '0');
-    const dsz = Math.abs(G.dy) * 0.62;
-    ctx.font = `bold ${dsz}px KDNarrowBold, "Arial Narrow", Arial, sans-serif`;
+    const B = boxOf(G);
+    ctx.font = `bold ${B.size}px KDNarrowBold, "Arial Narrow", Arial, sans-serif`;
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     for (let i = 0; i < Math.min(n.length, G.n); i++) {
       const x = G.x0 + G.dx * i;
       ctx.fillStyle = '#000';
-      ctx.fillText(n[i], x, G.y0 - Math.abs(G.dy) * 1.04);
+      if (B.size > 0) ctx.fillText(n[i], x, G.y0 - B.off);
       ctx.fillStyle = '#101010';
       ctx.beginPath();
       ctx.arc(x, G.y0 + Math.abs(G.dy) * +n[i], G.r * 0.85, 0, Math.PI * 2);
@@ -652,7 +708,7 @@ function showStatus() {
     row('Soru sayısı', String(st.excel.qCount));
   }
   if (st.cover) {
-    row('Kapak', `${st.cover.fileName} (${st.cover.type === 'pdf' ? 'PDF → PDF çıktı' : 'Word → Word çıktı'})`);
+    row('Kapak', `${st.cover.fileName} (${st.cover.type === 'pdf' ? 'PDF → PDF çıktı' : 'Word → Word çıktı'}, ${st.cover.layout.lang === 'en' ? 'İngilizce' : 'Türkçe'})`);
     row('Soru puanları', st.cover.layout.maxPts.join(' · '));
     row('Numara ızgarası', st.grid ? `${st.grid.n} sütun bulundu` : 'bulunamadı');
   }
@@ -678,7 +734,7 @@ function fieldsToGrid() {
   const v = id => parseFloat($(id).value);
   const g = { x0: v('gX0'), y0: v('gY0'), dx: v('gDX'), dy: v('gDY'), r: v('gR'), n: parseInt($('gN').value, 10) };
   if (Object.values(g).some(x => !isFinite(x)) || g.dx <= 0 || g.dy <= 0 || g.r <= 0 || g.n < 1) return;
-  st.grid = g;
+  st.grid = { ...(st.grid || {}), ...g };
 }
 ['gX0', 'gY0', 'gDX', 'gDY', 'gR', 'gN'].forEach(id => $(id).addEventListener('change', () => { fieldsToGrid(); showStatus(); }));
 
@@ -716,6 +772,8 @@ async function onCover(file) {
     const layout = isPdf ? await analyzePdf(bytes) : await analyzeDocx(bytes);
     st.cover = { type: isPdf ? 'pdf' : 'docx', bytes, fileName: file.name, layout };
     st.grid = layout.grid;
+    const at = $('absentText');
+    if (Object.values(ABSENT).includes(at.value.trim()) || !at.value.trim()) at.value = ABSENT[layout.lang] || ABSENT.tr;
     if (st.grid) st.grid.dy = Math.abs(st.grid.dy);
     gridToFields();
     $('gridBox').open = !st.grid;
