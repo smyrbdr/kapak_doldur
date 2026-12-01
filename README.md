@@ -15,13 +15,7 @@ Bütün işlem tarayıcıda yapılır, dosyalar hiçbir sunucuya gönderilmez.
 
 Öğrenci numarası ızgaradaki sütun sayısına göre başına sıfır eklenerek yazılır (8 haneli numara, 9 sütunlu ızgarada `0` ile başlar). Numara ızgarası otomatik bulunur. Baloncuklar kaymışsa *Numara alanı ayarı* bölümünden değerleri düzeltip yeniden oluşturun.
 
-## GitHub Pages'te yayınlama
 
-1. GitHub'da yeni bir depo açın (örneğin `kapak-doldur`) ve bu klasördeki dosyaların tamamını depo köküne yükleyin.
-2. *Settings → Pages* bölümünde *Source* olarak `Deploy from a branch`, dal olarak `main` ve klasör olarak `/ (root)` seçin.
-3. Birkaç dakika sonra araç `https://<kullanıcı-adı>.github.io/kapak-doldur/` adresinde açılır.
-
-Yerelde denemek için klasörde `python -m http.server` çalıştırıp `http://localhost:8000` adresini açabilirsiniz. Dosyayı çift tıklayarak açmak çalışmaz, çünkü yazı tipleri sunucu üzerinden yüklenir.
 
 ## Kullanılan kütüphaneler
 
